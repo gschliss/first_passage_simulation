@@ -13,6 +13,8 @@ the same D (L96), so nothing here comes from one state being faster.
 
     python scripts/sketch_1d2d_search.py              # docs/figures/sketch_1d2d_search.{png,pdf}
     python scripts/sketch_1d2d_search.py --animate    # and the mp4 of the same walk
+    python scripts/sketch_1d2d_search.py --free-only --animate
+        # a molecule that never binds (pure 2D, reflecting off cells): sketch_2d_free_search.*
 
 The still and the movie are rendered from one trajectory, so they cannot disagree.
 There are no receptors and no capture here: it is a picture of how the molecule moves,
@@ -51,6 +53,12 @@ C_1D, C_2D = vz.SWITCH, vz.REFERENCE   # the only two colours in the figure
 _ANG = np.arange(6) * np.pi / 3 + np.pi / 3
 CENTERS = np.ascontiguousarray(np.vstack([[0.0, 0.0],
                                           SPACING * np.column_stack([np.cos(_ANG), np.sin(_ANG)])]))
+# Two rings (19 cells) for the free-only walker (L131): it never binds, so within 90 s it can
+# drift out along a gap, and with one ring the gaps open into vacuum ~20 um out. The second
+# ring sits just outside the default view.
+_RING2 = np.vstack([2 * SPACING * np.column_stack([np.cos(_ANG), np.sin(_ANG)]),
+                    np.sqrt(3) * SPACING * np.column_stack([np.cos(_ANG + np.pi / 6), np.sin(_ANG + np.pi / 6)])])
+CENTERS19 = np.ascontiguousarray(np.vstack([CENTERS, _RING2]))
 JUNCTION = (0, 1, 2)
 JUNCTION_XY = CENTERS[list(JUNCTION)].mean(axis=0)
 
@@ -66,7 +74,7 @@ def _nearest(x, y, centers):
 
 
 @njit(cache=True)
-def walk(seed, centers, dwell, k_layer, t_max, start_cell, start_theta, stride, rec, hop_xy, hop_t):
+def walk(seed, centers, dwell, k_layer, t_max, start_cell, start_theta, start_bound, stride, rec, hop_xy, hop_t):
     """Record (x, y, bound, cell) every `stride` steps for t_max seconds.
 
     Hops are written out as they happen, with the frame they fall in. Recomputing them
@@ -79,9 +87,10 @@ def walk(seed, centers, dwell, k_layer, t_max, start_cell, start_theta, stride, 
     p_off = 1.0 - np.exp(-DT / dwell)
     p_on = 1.0 - np.exp(-k_layer * DT)
 
-    cell, theta, bound = start_cell, start_theta, True
-    x = centers[cell, 0] + R * np.cos(theta)
-    y = centers[cell, 1] + R * np.sin(theta)
+    cell, theta, bound = start_cell, start_theta, start_bound
+    r0 = R if bound else R + 0.5 * DELTA   # a free start sits just off the membrane
+    x = centers[cell, 0] + r0 * np.cos(theta)
+    y = centers[cell, 1] + r0 * np.sin(theta)
     frames, hops = 0, 0
 
     for i in range(int(t_max / DT)):
@@ -124,18 +133,18 @@ def walk(seed, centers, dwell, k_layer, t_max, start_cell, start_theta, stride, 
     return frames, hops
 
 
-def run(seed, *, dwell, k_layer, t_max, stride):
-    """One walk, started bound on cell 1 facing the junction."""
+def run(seed, *, dwell, k_layer, t_max, stride, centers=CENTERS, start_bound=True):
+    """One walk, started on (or, if free, just off) cell 1 facing the junction."""
     rec = np.full((int(t_max / DT / stride) + 8, 4), np.nan)
     hop_xy, hop_t = np.zeros((4096, 2)), np.zeros(4096, dtype=np.int64)
     theta = np.arctan2(*(JUNCTION_XY - CENTERS[1])[::-1])
-    frames, hops = walk(seed, CENTERS, dwell, k_layer, t_max, 1, theta, stride,
+    frames, hops = walk(seed, centers, dwell, k_layer, t_max, 1, theta, start_bound, stride,
                         rec, hop_xy, hop_t)
     return rec[:frames], hop_xy[:hops], hop_t[:hops]
 
 
-def draw_cells(ax, half):
-    for i, c in enumerate(CENTERS):
+def draw_cells(ax, half, centers=CENTERS):
+    for i, c in enumerate(centers):
         inj = i in JUNCTION
         ax.add_patch(Circle(c, R, facecolor="#eeece8" if inj else "#f5f4f1",
                             edgecolor=vz.MUTED if inj else vz.GRID, lw=1.4, zorder=1))
@@ -153,7 +162,11 @@ def state_segments(path):
     return seg[bound], seg[~bound]
 
 
-def legend(ax, loc="upper left"):
+def legend(ax, loc="upper left", free_only=False):
+    if free_only:
+        ax.legend([plt.Line2D([], [], color=C_2D, lw=1.7)], ["2D: free in the gap (never binds)"],
+                  loc=loc, fontsize=10.5, borderaxespad=1.0)
+        return
     h = [plt.Line2D([], [], color=C_1D, lw=3.4), plt.Line2D([], [], color=C_2D, lw=1.7),
          plt.Line2D([], [], marker="o", mfc="none", mec=vz.INK, mew=1.6, ms=11, ls="")]
     ax.legend(h, ["1D: sliding on a membrane", "2D: free in the gap", "lands on a different cell"],
@@ -169,36 +182,50 @@ def main():
     p.add_argument("--stride", type=int, default=100, help="steps per recorded frame")
     p.add_argument("--half", type=float, default=16.5, help="half-width of the view, um")
     p.add_argument("--animate", action="store_true", help="also write the mp4 of the same walk")
+    p.add_argument("--free-only", action="store_true",
+                   help="a molecule that never binds: starts free, reflects off cells, 19-cell patch (L131)")
     p.add_argument("--fps", type=int, default=30)
     p.add_argument("--seconds", type=float, default=18.0, help="length of the movie")
     p.add_argument("--dpi", type=int, default=110)
     p.add_argument("--out", type=Path, default=PROJECT_ROOT / "docs" / "figures" / "sketch_1d2d_search.png")
     args = p.parse_args()
+    if args.free_only:
+        args.k_layer = 0.0
+        if args.out == p.get_default("out"):
+            args.out = args.out.with_name("sketch_2d_free_search.png")
+    args.centers = CENTERS19 if args.free_only else CENTERS
+    args.title = ("One molecule at a three-cell junction, never binding" if args.free_only
+                  else "One molecule at a three-cell junction")
     vz.use()
 
     path, hop_xy, hop_t = run(args.seed, dwell=args.dwell, k_layer=args.k_layer,
-                              t_max=args.t_max, stride=args.stride)
+                              t_max=args.t_max, stride=args.stride, centers=args.centers,
+                              start_bound=not args.free_only)
     hops = len(hop_xy)
     bound_frac = (path[:, 2] > 0.5).mean()
     print(f"seed {args.seed}: {args.t_max:g} s, {hops} hops, {1 - bound_frac:.0%} of the time free, "
           f"{len(path)} frames")
 
     fig, ax = plt.subplots(figsize=(8.2, 8.6))
-    draw_cells(ax, args.half)
+    draw_cells(ax, args.half, args.centers)
     slide, free = state_segments(path)
     ax.add_collection(LineCollection(free, colors=C_2D, linewidths=1.7, alpha=0.95, zorder=4))
     ax.add_collection(LineCollection(slide, colors=C_1D, linewidths=3.4, alpha=0.95, zorder=5))
     ax.plot(hop_xy[:, 0], hop_xy[:, 1], "o", mfc="none", mec=vz.INK, mew=1.6, ms=11, zorder=7)
     ax.plot(*path[0, :2], "o", color=vz.SURFACE, mec=vz.INK, mew=1.8, ms=8, zorder=8)
-    legend(ax)
+    legend(ax, free_only=args.free_only)
 
-    ax.set_title("One molecule at a three-cell junction", loc="left", fontsize=13,
-                 color=vz.INK, pad=10)
-    fig.text(0.02, 0.055, textwrap.fill(
-        f"{args.t_max:g} s of a single walk. R = {R:g} um cells, {GAP:g} um gap, "
-        f"D = {D:g} um^2/s in both states, mean dwell {args.dwell:g} s; "
-        f"{1 - bound_frac:.0%} of the time free, {hops} hops between cells. "
-        "Cartoon: 2D, and nothing is being measured here.", 92),
+    ax.set_title(args.title, loc="left", fontsize=13, color=vz.INK, pad=10)
+    if args.free_only:
+        caption = (f"{args.t_max:g} s of a single walk. R = {R:g} um cells, {GAP:g} um gap, "
+                   f"D = {D:g} um^2/s; the molecule never binds and reflects off every membrane "
+                   f"(100% of the time free). Cartoon: 2D, and nothing is being measured here.")
+    else:
+        caption = (f"{args.t_max:g} s of a single walk. R = {R:g} um cells, {GAP:g} um gap, "
+                   f"D = {D:g} um^2/s in both states, mean dwell {args.dwell:g} s; "
+                   f"{1 - bound_frac:.0%} of the time free, {hops} hops between cells. "
+                   "Cartoon: 2D, and nothing is being measured here.")
+    fig.text(0.02, 0.055, textwrap.fill(caption, 92),
         ha="left", va="top", fontsize=10, color=vz.SECONDARY)
     fig.subplots_adjust(left=0.02, right=0.98, top=0.94, bottom=0.12)
 
@@ -218,7 +245,7 @@ def animate(path, hop_xy, hop_t, args):
     n = len(idx)
 
     fig, ax = plt.subplots(figsize=(8.2, 8.6))
-    draw_cells(ax, args.half)
+    draw_cells(ax, args.half, args.centers)
     free_lc = LineCollection([], colors=C_2D, linewidths=1.7, alpha=0.95, zorder=4)
     slide_lc = LineCollection([], colors=C_1D, linewidths=3.4, alpha=0.95, zorder=5)
     ax.add_collection(free_lc)
@@ -228,9 +255,8 @@ def animate(path, hop_xy, hop_t, args):
     # Opposite corner from the legend, which lives at the upper left.
     clock = ax.text(0.98, 0.98, "", transform=ax.transAxes, va="top", ha="right",
                     fontsize=12.5, color=vz.INK)
-    legend(ax)
-    ax.set_title("One molecule at a three-cell junction", loc="left", fontsize=13,
-                 color=vz.INK, pad=10)
+    legend(ax, free_only=args.free_only)
+    ax.set_title(args.title, loc="left", fontsize=13, color=vz.INK, pad=10)
     fig.subplots_adjust(left=0.02, right=0.98, top=0.94, bottom=0.04)
 
     def update(k):
