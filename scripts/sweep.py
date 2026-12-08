@@ -250,6 +250,40 @@ PLANS = {
 }
 
 
+# L132: experiments 2-4 repeated below and above the switching-vs-free-only break-even (~5% free at
+# ring 1, ~10% at ring 2): 1% and 50% free, target rings 1-2. The 5% cells come first, in paper2's
+# order, so each group's base is the same 5% cell as in paper2 and the new cells reuse its free-only
+# reference (the reference ignores the free fraction, L123). Submit only the new cells' rest tasks.
+BREAKEVEN_FREES = [0.01, 0.5]
+BREAKEVEN_RINGS = [1, 2]
+
+
+def _breakeven_blocks(free, root):
+    short = [d for d in PAPER2_DWELLS if d not in PAPER2_LONG]
+    ff = [free]
+    return [dict(free_fraction=ff, dwells=short, target_ring=BREAKEVEN_RINGS, out_root=f"{root}/02_dwell_time"),
+            dict(free_fraction=ff, dwells=PAPER2_LONG, t_max=500000, target_ring=BREAKEVEN_RINGS,
+                 out_root=f"{root}/02_dwell_time"),
+            dict(free_fraction=ff, receptors_per_cell=PAPER2_DENSITY, target_ring=BREAKEVEN_RINGS,
+                 out_root=f"{root}/03_receptor_density"),
+            dict(free_fraction=ff, finds=PAPER2_FINDS, target_ring=BREAKEVEN_RINGS,
+                 out_root=f"{root}/04_capture_efficiency")]
+
+
+PLANS["paper2_breakeven"] = dict(
+    common=PLANS["paper2"]["common"],
+    blocks=[dict(free_fraction=[BASE_FREE], target_ring=BREAKEVEN_RINGS, out_root=f"{PAPER2_ROOT}/01_confinement")]
+           + [dict(dwells=[d for d in PAPER2_DWELLS if d not in PAPER2_LONG], target_ring=BREAKEVEN_RINGS,
+                   out_root=f"{PAPER2_ROOT}/02_dwell_time"),
+              dict(dwells=PAPER2_LONG, t_max=500000, target_ring=BREAKEVEN_RINGS, out_root=f"{PAPER2_ROOT}/02_dwell_time"),
+              dict(receptors_per_cell=PAPER2_DENSITY, target_ring=BREAKEVEN_RINGS,
+                   out_root=f"{PAPER2_ROOT}/03_receptor_density"),
+              dict(finds=PAPER2_FINDS, target_ring=BREAKEVEN_RINGS, out_root=f"{PAPER2_ROOT}/04_capture_efficiency")]
+           + [b for f in BREAKEVEN_FREES
+              for b in _breakeven_blocks(f, f"{PAPER2_ROOT}/07_breakeven/{100 * f:g}pct_free")],
+)
+
+
 def expand(plan):
     """Blocks -> an ordered, deduplicated list of cells (each a dict of driver flags)."""
     cells, seen = [], set()

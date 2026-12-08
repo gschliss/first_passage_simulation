@@ -44,6 +44,7 @@ def run_molecules_2d(
     seeds,  # (n,) per-molecule RNG seeds
     centers, neighbors, n_cells, source, ring, outer_ring, spacing,  # lattice
     receptor_phis, block_of_cell, capture_radius,  # receptors: (n_targets, n_per) angles; (n_sites,) row or -1
+    available,  # (n_targets, n_per) bool: False = depleted (L133)
     radius, layer,  # µm: cell radius, binding layer δ
     d_free, d_bound,  # µm²/s
     free_fraction,  # initial split (L16)
@@ -121,7 +122,7 @@ def run_molecules_2d(
                 t += dt
                 if block >= 0:
                     j = bound_capture(theta, theta_new, receptor_phis[block], half_width, sigma, np.random.random())
-                    if j >= 0:
+                    if j >= 0 and available[block, j]:
                         theta = receptor_phis[block, j]
                         x, y = point_on_membrane(cx, cy, theta, radius, 0.0)
                         receptor_id[i] = j
@@ -195,7 +196,7 @@ def run_molecules_2d(
                     if block >= 0 and dist - radius <= capture_radius:
                         j = free_capture(x, y, centers[near, 0], centers[near, 1], receptor_phis[block],
                                          radius, capture_radius)
-                        if j >= 0:
+                        if j >= 0 and available[block, j]:
                             receptor_id[i] = j
                             result = CAPTURED
                             break

@@ -385,5 +385,105 @@ def main():
         print("  05_fgf_vs_hh: overlays")
 
 
+# L132: experiments 2-4 below and above the switching-vs-free-only break-even (~5% free at ring 1,
+# ~10% at ring 2), rings 1-2 only. 1% and 50% come from results/.../07_breakeven/<p>pct_free/, 5%
+# from the main experiment folders; all three share one free-only reference per group.
+BE_FIGS = Path(os.environ.get("BREAKEVEN_FIGS", "docs/figures/breakeven_1pct_50pct"))
+BE_RINGS = (1, 2)
+BE_FREES = ((1, D / "07_breakeven" / "1pct_free"), (5, D), (50, D / "07_breakeven" / "50pct_free"))
+BE_EXPS = [("02_dwell_time", "bound_dwell", "dwell", "mean bound dwell (s)"),
+           ("03_receptor_density", "receptors", "receptor_density", "receptors per target cell"),
+           ("04_capture_efficiency", "efficiency_pct", "capture_efficiency", "capture efficiency (% = 100 / N finds)")]
+BE_SHADE = {1: vz.SEQ(0.3), 5: vz.SEQ(0.6), 50: vz.SEQ(0.95)}
+
+
+def breakeven_overlay(series, xcol, xlabel, stat, ylim, xr, title, out):
+    """t_20 (or rate) vs the swept variable: 1 / 5 / 50% free switching and the shared free-only
+    reference, one column per ring, log x on top and linear x underneath."""
+    fig, ax = plt.subplots(2, len(BE_RINGS), figsize=(13, 8.4), sharey=True, gridspec_kw=dict(hspace=0.28, wspace=0.06))
+    for j, k in enumerate(BE_RINGS):
+        for i, scale in enumerate(("log", "linear")):
+            a = ax[i, j]
+            for p, t in series:
+                r = t[(t.ring == k) & t[f"{stat}_switch"].notna()].sort_values(xcol)
+                a.errorbar(r[xcol], r[f"{stat}_switch"], yerr=[r[f"{stat}_switch"] - r[f"{stat}_switch_lo"],
+                                                              r[f"{stat}_switch_hi"] - r[f"{stat}_switch"]],
+                           fmt="o-", color=BE_SHADE[p], ms=4, lw=1.5, elinewidth=0.9,
+                           label=f"switching, {p}% free" + (" (below break-even)" if p == 1 else
+                                                            " (above break-even)" if p == 50 else ""))
+            ref = pd.concat([t for _, t in series])
+            ref = ref[(ref.ring == k) & ref[f"{stat}_ref"].notna()].groupby(xcol, as_index=False)[f"{stat}_ref"].median()
+            a.plot(ref[xcol], ref[f"{stat}_ref"], "s--", color=vz.REFERENCE, ms=4, lw=1.3, label="free-only (D = 0.5)")
+            a.set_xscale(scale)
+            a.set_xlim(*xr[scale])
+            a.set_yscale("log")
+            a.set_title(f"target ring {k}, {scale} x", loc="left", fontsize=10, color=vz.INK)
+            vz.style(a)
+            if i == 1:
+                a.set_xlabel(xlabel)
+        ax[0, 0].set_ylabel("t_20 (s)" if stat == "t20" else "L² / (6 t_20)  (µm²/s)")
+        ax[1, 0].set_ylabel("t_20 (s)" if stat == "t20" else "L² / (6 t_20)  (µm²/s)")
+    if ylim:
+        ax[0, 0].set_ylim(*ylim)
+    ax[0, 0].legend(fontsize=8, loc="best")
+    fig.suptitle(title + "   (missing points: under 20% ever captured)", x=0.05, ha="left", fontsize=11.5)
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+
+
+def breakeven_main():
+    vz.use()
+    plt.rcParams["pdf.fonttype"] = 42
+    rng = np.random.default_rng(0)
+    for exp, xcol, name, xlabel in BE_EXPS:
+        series = []
+        for p, root in BE_FREES:
+            runs = sorted((root / exp).glob("lattice3d*"))
+            runs = [r for r in runs if any(f"_ring{k}_" in r.name for k in BE_RINGS)]
+            loaded = [c for c in (load_cell(r, rng) for r in runs) if c is not None]
+            t = pd.DataFrame(loaded)
+            if len(t):
+                t = t[np.isclose(t.free_pct, p)]   # guard: keep only cells at this series' free fraction
+            print(f"  {exp} at {p}% free: {len(t)} cells")
+            if len(t):
+                series.append((p, t))
+        if not series:
+            continue
+        out = BE_FIGS / exp
+        out.mkdir(parents=True, exist_ok=True)
+        allt = pd.concat([t for _, t in series])
+        xs = allt[xcol][allt[xcol] > 0]
+        xr = {"log": (xs.min() / 1.4, xs.max() * 1.4), "linear": (0 - 0.03 * xs.max(), xs.max() * 1.05)}
+        tmin = min((c[0][0] for col in ("_curve_switch", "_curve_ref") for c in allt[col] if len(c[0])), default=1.0)
+        tmax = max(allt.t_max)
+        tr = {"log": (max(tmin / 1.5, 0.1), tmax * 1.1), "linear": (0, tmax * 1.02)}
+        ylims = {s: span(pd.concat([allt[f"{s}_{r}{e}"] for r in ("switch", "ref") for e in ("", "_lo", "_hi")]))
+                 for s in ("t20", "rate")}
+        for p, t in series:
+            tag = f"{exp}, {p}% free"
+            for k in BE_RINGS:
+                tk = t[t.ring == k].sort_values(xcol)
+                if not len(tk):
+                    continue
+                for stat in ("t20", "rate"):
+                    cline_figure(tk, xcol, xlabel, stat, ylims[stat], xr,
+                                 f"{'t_20' if stat == 't20' else 'Apparent diffusion rate L²/(6 t_20)'} vs {xlabel}, "
+                                 f"target ring {k}  ({tag})", out / f"{stat}_{name}_{p}pct_free_ring{k}.pdf")
+                arrival_figure(tk, xcol, xlabel, tr, f"Cumulative arrival, target ring {k}  ({tag})",
+                               out / f"arrival_{name}_{p}pct_free_ring{k}.pdf")
+            for stat in ("t20", "rate"):
+                ring_figure(t, xcol, xlabel, stat, ylims[stat],
+                            f"{'t_20' if stat == 't20' else 'L²/(6 t_20)'} vs target ring, one trace per {xlabel}  ({tag})",
+                            out / f"ring_{stat}_{name}_{p}pct_free.pdf")
+        for stat in ("t20", "rate"):
+            breakeven_overlay(series, xcol, xlabel, stat, ylims[stat], xr,
+                              f"{'t_20' if stat == 't20' else 'Apparent diffusion rate L²/(6 t_20)'} vs {xlabel}: "
+                              "below (1%), near (5%) and above (50%) the break-even free fraction",
+                              out / f"overlay_{stat}_{name}.pdf")
+        allt.drop(columns=[c for c in allt.columns if c.startswith("_")]).sort_values(
+            ["free_pct", "ring", xcol]).to_csv(out / f"summary_{exp}.csv", index=False)
+        print(f"  {exp}: figures for {', '.join(f'{p}%' for p, _ in series)} free")
+
+
 if __name__ == "__main__":
-    main()
+    breakeven_main() if "--breakeven" in sys.argv[1:] else main()

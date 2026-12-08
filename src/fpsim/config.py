@@ -43,6 +43,10 @@ class Receptors:
     # except the source (L117). The target ring then only sizes the cluster.
     on_cells: str = "target"
     rearm_distance: float = 0.010  # µm from the last receptor found before a new find counts (L86)
+    # Receptor depletion (L133): when a run is given a per-cell availability mask, this records
+    # that mask's content hash, so the config still fully determines the run. "" = every receptor
+    # available, and the field is then left out of to_dict(), keeping earlier config hashes.
+    availability_hash: str = ""
 
 
 @dataclass(frozen=True)
@@ -196,8 +200,9 @@ class Config:
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         # Multi-find settings (L86) are left out at their defaults, so earlier runs keep their config hashes.
-        # So is on_cells (L117).
-        for k, f in (("finds_to_capture", 1), ("rearm_distance", 0.010), ("on_cells", "target")):
+        # So are on_cells (L117) and availability_hash (L133).
+        for k, f in (("finds_to_capture", 1), ("rearm_distance", 0.010), ("on_cells", "target"),
+                     ("availability_hash", "")):
             if d["receptors"][k] == f:
                 del d["receptors"][k]
         return d
@@ -258,6 +263,7 @@ def validate(cfg: Config) -> None:
         (0 < r.capture_radius < g.gap / 2, "capture_radius must be in (0, gap/2)"),
         (r.finds_to_capture >= 1, "receptors.finds_to_capture must be >= 1"),
         (r.on_cells in ("target", "all"), "receptors.on_cells must be 'target' or 'all'"),
+        (isinstance(r.availability_hash, str), "receptors.availability_hash must be a string"),
         (r.finds_to_capture == 1 or r.rearm_distance > r.capture_radius,
          "receptors.rearm_distance must exceed capture_radius"),
         (r.finds_to_capture == 1 or g.dim == 3, "finds_to_capture > 1 is implemented for 3D only"),

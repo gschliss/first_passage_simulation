@@ -11,6 +11,12 @@ Same rules as run2d (see its docstring) on the HCP sphere lattice:
 Event timing is exact (L37). Receptors are looked up in each target cell's unrotated
 frame using one shared grid; near a receptor, bound steps shrink so each move is
 ≤ dist_frac × the remaining gap (down to dist_frac × capture radius).
+
+``available[block, j]`` gates every find (L133): a depleted receptor is invisible to
+capture but still shrinks nearby steps, which costs a little time and no accuracy. Only
+the *nearest* receptor is tested, so a molecule within capture range of a depleted
+receptor is not captured by a second receptor also in range -- with receptors spaced
+~0.5 µm against a 2 nm capture radius, that configuration does not arise in practice.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ def run_molecules_3d(
     seeds,
     centers, neighbors, n_cells, source, ring, outer_ring, spacing,  # lattice
     rotations, block_of_cell, base, grid_start, grid_index, grid_n, grid_box, capture_radius,  # receptors
+    available,  # (n_targets, n_per_cell) bool: False = depleted (L133)
     radius, layer,
     d_free, d_bound,
     free_fraction,
@@ -115,7 +122,7 @@ def run_molecules_3d(
                 if block >= 0:
                     lx, ly, lz = to_local(rotations[block], ux, uy, uz)
                     j, d = nearest_receptor(lx, ly, lz, base, grid_start, grid_index, grid_n, grid_box)
-                    if armed and d <= a_unit:
+                    if armed and d <= a_unit and available[block, j]:
                         finds[i] += 1
                         if t_first_find[i] < 0.0:
                             t_first_find[i] = t
@@ -210,7 +217,7 @@ def run_molecules_3d(
                         lx, ly, lz = to_local(rotations[block], (x - centers[near, 0]) / radius,
                                               (y - centers[near, 1]) / radius, (z - centers[near, 2]) / radius)
                         j, d = nearest_receptor(lx, ly, lz, base, grid_start, grid_index, grid_n, grid_box)
-                        if armed and d <= a_unit:
+                        if armed and d <= a_unit and available[block, j]:
                             finds[i] += 1
                             if t_first_find[i] < 0.0:
                                 t_first_find[i] = t

@@ -38,7 +38,8 @@ def strictest_dt(cfg: Config, k_layer: float, k_off: float, d_free: float | None
 
 def simulate(cfg: Config, sweep_index: int = 0, n_molecules: int | None = None, t_max: float | None = None,
              seed: int | None = None, n_trajectories: int | None = None, first_id: int = 0,
-             layout_index: int = 0, layout_seed: int | None = None) -> Result:
+             layout_index: int = 0, layout_seed: int | None = None,
+             availability: np.ndarray | None = None) -> Result:
     """Simulate ``n_molecules`` for one sweep point.
 
     ``first_id`` offsets molecule ids (and so their RNG seeds) when a sweep point is split
@@ -46,6 +47,9 @@ def simulate(cfg: Config, sweep_index: int = 0, n_molecules: int | None = None, 
     drawn from (seed, sweep_index, layout_index) and independent of ``first_id``.
     ``layout_seed`` instead draws the layout from (seed, layout_seed) alone, so different
     sweep points can share layouts; used to pair conditions on the same receptor layouts (L57).
+    ``availability`` is an (n_sites, n_per_cell) bool array of which receptors can still capture
+    (L133); None = all of them. It indexes the *shared* unrotated pattern, so it is only
+    meaningful alongside a fixed receptor layout.
     """
     g, run, st = cfg.geometry, cfg.run, cfg.stepping
     n = n_molecules or run.n_molecules
@@ -63,7 +67,7 @@ def simulate(cfg: Config, sweep_index: int = 0, n_molecules: int | None = None, 
     receptors = make_receptors(cluster, g.target_ring, cfg.receptors.n_per_cell, cfg.receptors.capture_radius,
                                np.random.default_rng([seed, sweep_index, layout_index] if layout_seed is None
                                                      else [seed, 1_000_003, layout_seed]),
-                               on_cells=cfg.receptors.on_cells)
+                               on_cells=cfg.receptors.on_cells, availability=availability)
     lattice = (seeds, cluster.centers, cluster.neighbors, cluster.n_cells, cluster.source,
                cluster.ring, cluster.rings, cluster.spacing)
     physics = (g.cell_radius, cfg.membrane.binding_layer, d_free, cfg.diffusion.d_bound,
@@ -74,12 +78,13 @@ def simulate(cfg: Config, sweep_index: int = 0, n_molecules: int | None = None, 
     t0 = time.time()
     if g.dim == 2:
         phis = np.arctan2(receptors.directions[..., 1], receptors.directions[..., 0])
-        out = run_molecules_2d(*lattice, phis, receptors.block_of_cell, receptors.capture_radius, *physics)
+        out = run_molecules_2d(*lattice, phis, receptors.block_of_cell, receptors.capture_radius,
+                               receptors.available, *physics)
     else:
         grid = make_grid(receptors.base)
         out = run_molecules_3d(*lattice, np.ascontiguousarray(receptors.rotations), receptors.block_of_cell,
                                receptors.base, grid.start, grid.index, grid.n, grid.box,
-                               receptors.capture_radius, *physics,
+                               receptors.capture_radius, receptors.available, *physics,
                                cfg.receptors.finds_to_capture, cfg.receptors.rearm_distance)
         t_first_find, n_finds = out[15:]
         out = out[:15]
@@ -120,6 +125,7 @@ def simulate(cfg: Config, sweep_index: int = 0, n_molecules: int | None = None, 
         "seed": seed,
         "layout_index": layout_index,
         "layout_seed": layout_seed,
+        "available_fraction": receptors.available_fraction,  # L133; 1.0 when nothing is depleted
         "receptor_cells": receptors.cells.tolist(),
         "receptor_rotations": receptors.rotations.tolist(),
         **({"receptor_angles": phis.tolist()} if g.dim == 2 else {}),

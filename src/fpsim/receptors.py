@@ -26,10 +26,15 @@ class ReceptorSet:
     capture_radius: float
     base: np.ndarray  # (n_per_cell, dim) unrotated pattern, shared by every target cell
     rotations: np.ndarray  # (n_targets, dim, dim): directions[k] = base @ rotations[k].T
+    available: np.ndarray  # (n_targets, n_per_cell) bool: False = depleted, cannot capture (L133)
 
     @property
     def n_per_cell(self) -> int:
         return self.directions.shape[1]
+
+    @property
+    def available_fraction(self) -> float:
+        return float(self.available.mean()) if self.available.size else 1.0
 
 
 def fibonacci_sphere(n: int) -> np.ndarray:
@@ -42,7 +47,10 @@ def fibonacci_sphere(n: int) -> np.ndarray:
 
 
 def make_receptors(cluster: Cluster, target_ring: int, n_per_cell: int, capture_radius: float,
-                   rng: np.random.Generator, on_cells: str = "target") -> ReceptorSet:
+                   rng: np.random.Generator, on_cells: str = "target",
+                   availability: np.ndarray | None = None) -> ReceptorSet:
+    """``availability``: optional (n_sites, n_per_cell) bool array of which receptors can still
+    capture (L133). None = all of them. Rows for cells without receptors are ignored."""
     if on_cells == "all":  # every real cell except the source (L117)
         cells = np.flatnonzero((cluster.ring >= 1) & (cluster.ring <= cluster.rings))
     else:
@@ -61,9 +69,15 @@ def make_receptors(cluster: Cluster, target_ring: int, n_per_cell: int, capture_
     positions = cluster.centers[cells][:, None, :] + cluster.cell_radius * directions
     block_of_cell = np.full(cluster.n_sites, -1, dtype=np.int64)
     block_of_cell[cells] = np.arange(len(cells))
+    if availability is None:
+        available = np.ones((len(cells), n_per_cell), dtype=np.bool_)
+    else:
+        if availability.shape != (cluster.n_sites, n_per_cell):
+            raise ValueError(f"availability must be ({cluster.n_sites}, {n_per_cell}), got {availability.shape}")
+        available = np.ascontiguousarray(availability[cells], dtype=np.bool_)
     return ReceptorSet(cells=cells, directions=directions, positions=positions,
                        block_of_cell=block_of_cell, capture_radius=capture_radius,
-                       base=base, rotations=rotations)
+                       base=base, rotations=rotations, available=available)
 
 
 @dataclass(frozen=True)
