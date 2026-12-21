@@ -235,7 +235,10 @@ PLANS = {
         blocks=[dict(gap_nm=PAPER2_GAPS_NM, out_root=f"{PAPER2_ROOT}/06_tortuosity/solid")]
                + [dict(gap_nm=[20000 + g - 2], cell_radius=[0.001], out_root=[f"{PAPER2_ROOT}/06_tortuosity/invisible"])
                   for g in PAPER2_GAPS_NM]
-               + [dict(gap_nm=[1], distance_fraction=[PAPER2_HALF_STEP], out_root=[f"{PAPER2_ROOT}/06_tortuosity/stepcheck"])],
+               + [dict(gap_nm=[1], distance_fraction=[PAPER2_HALF_STEP], out_root=[f"{PAPER2_ROOT}/06_tortuosity/stepcheck"])]
+               # L135: the switching walker (5% free, 1 s dwell) at every gap, solid cells only. Appended
+               # last so the earlier task indices (0-30) are unchanged.
+               + [dict(gap_nm=PAPER2_GAPS_NM, free_fraction=[BASE_FREE], out_root=[f"{PAPER2_ROOT}/06_tortuosity/switching"])],
     ),
     "ring3_t2x_n5dwell": dict(
         common=dict(config="configs/lattice3d.yaml", sizes="2", d_ref=0.5, skip_calibration=True,

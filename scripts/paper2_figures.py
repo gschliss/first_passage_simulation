@@ -229,10 +229,11 @@ def deff_figure(exp, xcol, xlabel, out):
 
 
 def tortuosity_figure(out):
-    """Experiment 6 (L127): D of the pure-3D walker vs the cell-cell gap, solid vs invisible cells."""
+    """Experiment 6 (L127, L135): D vs the cell-cell gap for the pure-3D walker (solid and invisible
+    cells) and the switching walker (5% free, 1 s dwell, solid cells)."""
     import re
     rows = []
-    for kind in ("solid", "invisible", "stepcheck"):
+    for kind in ("solid", "invisible", "stepcheck", "switching"):
         for d in sorted((D / "06_tortuosity" / kind).glob("lattice3d*")):
             f = d / "calibration.csv"
             m = re.search(r"_gap([\d.]+)nm", d.name)
@@ -260,17 +261,22 @@ def tortuosity_figure(out):
     fig = plt.figure(figsize=(13, 4.8))
     ax = both_x(fig, 1, sharey=True, gridspec_kw=dict(wspace=0.08))[0]
     for j, scale in enumerate(("log", "linear")):
-        for kind, colour, lab in (("solid", vz.SWITCH, "cells solid (molecules reflect)"),
-                                  ("invisible", vz.REFERENCE, "cells invisible (pass through)")):
+        # Colours follow the project's roles (L135): blue switching, orange free-only; the
+        # invisible-cell walker is effectively unobstructed, so it is drawn in grey.
+        for kind, colour, lab in (("switching", vz.SWITCH, "switching, 5% free, 1 s dwell, cells solid"),
+                                  ("solid", vz.REFERENCE, "pure 3D, cells solid (molecules reflect)"),
+                                  ("invisible", vz.MUTED, "pure 3D, cells invisible (pass through)")):
             r = t[t.kind == kind]
+            if not len(r):
+                continue
             ax[j].errorbar(r.gap_nm, r.d_eff, yerr=1.96 * r.d_eff_se, fmt="o-", color=colour, ms=5, lw=1.6,
                            label=f"{lab}: effective D (5000 s lag)")
             ax[j].plot(r.gap_nm, r.d_short, "^--", color=colour, ms=4, lw=1, alpha=0.7,
                        label=f"{lab}: instantaneous D (2 s lag)")
-        for kind, mk, lab in (("pilot_halfstep", "D", "solid, 1 nm at half the step size (n = {n}): effective D"),):
+        for kind, mk, lab in (("pilot_halfstep", "D", "pure 3D, solid, 1 nm at half the step size (n = {n}): effective D"),):
             pr = t[t.kind == kind]
             for n_mol, g in pr.groupby("n"):
-                ax[j].errorbar(g.gap_nm, g.d_eff, yerr=1.96 * g.d_eff_se, fmt=mk, color=vz.SWITCH, ms=6,
+                ax[j].errorbar(g.gap_nm, g.d_eff, yerr=1.96 * g.d_eff_se, fmt=mk, color=vz.REFERENCE, ms=6,
                                mfc="white", elinewidth=1, capsize=2, label=lab.format(n=int(n_mol)))
         sc = t[t.kind == "stepcheck"]
         if len(sc):
@@ -283,13 +289,15 @@ def tortuosity_figure(out):
         vz.style(ax[j])
     ax[0].set_ylabel("D (µm²/s)")
     ax[0].set_ylim(0, 0.56)
-    ax[0].legend(fontsize=8, loc="lower right")
-    ns = t[t.kind.isin(["solid", "invisible"])].groupby("n").gap_nm.apply(lambda g: sorted(set(g)))
+    ax[0].legend(fontsize=7.5, loc="lower right")
+    ns = t[t.kind.isin(["solid", "invisible", "switching"])].groupby("n").gap_nm.apply(lambda g: sorted(set(g)))
     n_txt = f"{int(ns.index.max())} molecules per gap"
     for n_mol, gaps in ns.items():
         if n_mol != ns.index.max():
-            n_txt += f" ({int(n_mol)} at solid {', '.join(f'{g:g}' for g in gaps)} nm)"
-    fig.suptitle("Tortuosity: pure 3D diffusion vs cell-cell gap  (no binding, no receptors, 20-ring "
+            kinds = sorted(set(t[(t.n == n_mol) & t.kind.isin(["solid", "invisible", "switching"])].kind))
+            who = {"solid": "pure-3D solid", "invisible": "invisible", "switching": "switching"}
+            n_txt += f" ({int(n_mol)} at {' / '.join(who[k] for k in kinds)} {', '.join(f'{g:g}' for g in gaps)} nm)"
+    fig.suptitle("Tortuosity: D vs cell-cell gap  (no receptors, 20-ring "
                  f"cluster, {n_txt}; dashed: D = 0.5)", x=0.06, ha="left", fontsize=11.5)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
